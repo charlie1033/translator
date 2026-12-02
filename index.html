@@ -1,0 +1,704 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>隨身翻譯</title>
+<!--
+  隨身翻譯：單一 HTML 檔，不需要伺服器程式。
+  - 鏡頭翻譯：相機畫面每 1 秒左右辨識一次文字（Tesseract.js，在手機上跑），翻譯貼在原文旁邊。
+  - 對話翻譯：按麥克風說話（瀏覽器內建語音辨識），翻譯後顯示並唸出來；打字會自動判斷是中文、日文或英文。
+  - 語言：繁體中文、日文、英文。
+  - 翻譯服務：Google 翻譯公開端點，失敗時改用 MyMemory。
+  - 相機和麥克風需要 https 網址（或電腦上直接開檔）。
+-->
+<style>
+:root{
+  --bg:#f5f5f2; --panel:#ffffff; --ink:#1b1d21; --sub:#6b6f76; --line:#e2e2dc;
+  --accent:#1f6feb; --accent-ink:#fff; --me:#1f6feb; --them:#e8e8e2; --them-ink:#1b1d21;
+  --warn:#b54708; --label-bg:rgba(255,255,255,.94); --label-ink:#111; --box:#ffd400;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0f1115; --panel:#181b21; --ink:#eceef2; --sub:#9aa0aa; --line:#2a2e36;
+    --accent:#4c8dff; --accent-ink:#fff; --me:#2f6fe0; --them:#262a32; --them-ink:#eceef2;
+    --warn:#f5a524; --label-bg:rgba(20,22,27,.92); --label-ink:#fff; --box:#ffd400;
+  }
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+  display:flex;flex-direction:column;height:100dvh;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+.top{display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 8px) 16px 8px;background:var(--panel);border-bottom:1px solid var(--line)}
+.top h1{font-size:17px;font-weight:700;margin-right:auto}
+.tabs{display:flex;background:var(--bg);border-radius:10px;padding:3px}
+.tabs button{padding:6px 12px;border-radius:8px;font-size:14px;color:var(--sub)}
+.tabs button.on{background:var(--panel);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.view{flex:1;display:none;flex-direction:column;min-height:0}
+.view.on{display:flex}
+.chip{display:inline-flex;align-items:center;gap:4px;padding:6px 10px;border-radius:999px;background:var(--panel);border:1px solid var(--line);font-size:14px}
+select.chip{appearance:none;-webkit-appearance:none;padding-right:22px;background-image:linear-gradient(45deg,transparent 50%,var(--sub) 50%),linear-gradient(135deg,var(--sub) 50%,transparent 50%);
+  background-position:calc(100% - 12px) 55%,calc(100% - 7px) 55%;background-size:5px 5px;background-repeat:no-repeat}
+.status{font-size:13px;color:var(--sub);padding:4px 16px;height:24px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status.warn{color:var(--warn)}
+
+/* ---------- 鏡頭 ---------- */
+.camctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+.camctl .arrow{color:var(--sub)}
+.camctl .sp{flex:1}
+.stage{position:relative;flex:1;min-height:0;background:#000;overflow:hidden}
+.stage video,.stage canvas.still{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.stage canvas.still{display:none;object-fit:fill}
+.overlay{position:absolute;inset:0;pointer-events:none}
+.ol-box{position:absolute;border:2px solid var(--box);border-radius:4px;box-shadow:0 0 0 1px rgba(0,0,0,.35)}
+.ol-tr{position:absolute;pointer-events:auto;background:var(--label-bg);color:var(--label-ink);border-radius:6px;padding:2px 6px;
+  line-height:1.25;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.35);max-width:92%;word-break:break-word}
+.startcam{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#fff;text-align:center;padding:24px}
+.big{background:var(--accent);color:var(--accent-ink);padding:12px 22px;border-radius:999px;font-size:16px;font-weight:600}
+.scanbar{position:absolute;left:0;right:0;top:0;height:3px;background:var(--box);opacity:0;transition:opacity .2s}
+.scanbar.on{opacity:.9;animation:scan 1.2s linear infinite}
+@keyframes scan{0%{transform:translateY(0)}100%{transform:translateY(60vh)}}
+.camfoot{display:flex;gap:10px;justify-content:center;padding:10px 16px calc(env(safe-area-inset-bottom) + 10px);background:var(--panel);border-top:1px solid var(--line)}
+.camfoot button{padding:10px 16px;border-radius:999px;background:var(--bg);border:1px solid var(--line);font-size:15px}
+.camfoot button.primary{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.list{height:24vh;overflow:auto;background:var(--panel);border-top:1px solid var(--line)}
+.list.off{display:none}
+.list .hint{padding:12px 16px;color:var(--sub);font-size:14px}
+.item{padding:8px 16px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:1fr auto;gap:2px 10px}
+.item .o{font-size:13px;color:var(--sub)}
+.item .t{font-size:16px;font-weight:600}
+.item button{grid-row:1/3;grid-column:2;align-self:center;font-size:18px;padding:4px}
+
+/* ---------- 對話 ---------- */
+.side{background:var(--panel);padding:10px 16px;display:flex;flex-direction:column;gap:8px}
+.side.them{border-bottom:1px solid var(--line)}
+.side.me{border-top:1px solid var(--line);padding-bottom:calc(env(safe-area-inset-bottom) + 10px)}
+.side.flip{transform:rotate(180deg)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row .sp{flex:1}
+.seg{display:flex;background:var(--bg);border-radius:10px;padding:3px}
+.seg button{padding:5px 12px;border-radius:8px;font-size:14px;color:var(--sub)}
+.seg button.on{background:var(--panel);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.bigline{font-size:22px;font-weight:600;line-height:1.35;min-height:30px}
+.bigline.ph{color:var(--sub);font-weight:400;font-size:16px}
+.mic{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:14px;border-radius:14px;font-size:17px;font-weight:600;
+  background:var(--accent);color:var(--accent-ink)}
+.mic.them{background:var(--them);color:var(--them-ink);border:1px solid var(--line)}
+.mic.rec{background:#d92d20;color:#fff;animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.75}}
+.mic:disabled{opacity:.4}
+.log{flex:1;min-height:0;overflow:auto;padding:12px 16px;display:flex;flex-direction:column;gap:10px}
+.log .empty{margin:auto;color:var(--sub);text-align:center;font-size:14px;line-height:1.7}
+.bub{max-width:85%;padding:8px 12px;border-radius:14px;line-height:1.4}
+.bub.me{align-self:flex-end;background:var(--me);color:#fff;border-bottom-right-radius:4px}
+.bub.them{align-self:flex-start;background:var(--them);color:var(--them-ink);border-bottom-left-radius:4px}
+.bub .o{font-size:13px;opacity:.8}
+.bub .t{font-size:17px;font-weight:600;margin-top:2px}
+.bub .meta{font-size:11px;opacity:.65;margin-top:3px;display:flex;gap:8px;align-items:center}
+.bub .meta button{font-size:14px;padding:0 2px;opacity:1}
+.typebar{display:flex;gap:8px}
+.typebar input{flex:1;min-width:0;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg)}
+.typebar button{padding:10px 14px;border-radius:12px;background:var(--bg);border:1px solid var(--line)}
+.interim{font-size:14px;color:var(--sub);min-height:18px}
+.iconbtn{padding:6px 8px;border-radius:8px;font-size:16px;border:1px solid var(--line);background:var(--bg)}
+.iconbtn.on{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+@media (min-width:900px){ body{max-width:900px;margin:0 auto;border-left:1px solid var(--line);border-right:1px solid var(--line)} }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>隨身翻譯</h1>
+  <div class="tabs" role="tablist">
+    <button id="tabCam" class="on">📷 鏡頭</button>
+    <button id="tabTalk">💬 對話</button>
+  </div>
+</header>
+
+<!-- ================= 鏡頭翻譯 ================= -->
+<section class="view on" id="viewCam">
+  <div class="camctl">
+    <span>看到</span>
+    <select class="chip" id="camSrc">
+      <option value="ja">日文</option>
+      <option value="en">英文</option>
+      <option value="zh">中文</option>
+    </select>
+    <span class="arrow">→</span>
+    <span>翻成</span>
+    <select class="chip" id="camDst">
+      <option value="zh">繁體中文</option>
+      <option value="ja">日文</option>
+      <option value="en">英文</option>
+    </select>
+    <span class="sp"></span>
+    <button class="iconbtn" id="camList" title="顯示清單">☰</button>
+  </div>
+  <div class="stage" id="stage">
+    <video id="video" playsinline muted autoplay></video>
+    <canvas class="still" id="still"></canvas>
+    <div class="overlay" id="overlay"></div>
+    <div class="scanbar" id="scanbar"></div>
+    <div class="startcam" id="startcam">
+      <div style="font-size:42px">📷</div>
+      <div>把鏡頭對準招牌、菜單、說明文字<br>翻譯會貼在文字旁邊</div>
+      <button class="big" id="btnStartCam">開啟相機</button>
+      <button class="chip" id="btnPhoto1" style="color:#111;background:#fff">或選一張照片</button>
+    </div>
+  </div>
+  <div class="status" id="camStatus"></div>
+  <div class="list" id="camItems"><div class="hint">翻譯結果會列在這裡，點 🔊 唸出來。</div></div>
+  <div class="camfoot">
+    <button id="btnFreeze" class="primary" disabled>⏸ 定格</button>
+    <button id="btnPhoto">🖼 照片</button>
+    <button id="btnFlip" title="切換前後鏡頭">🔄</button>
+  </div>
+  <input type="file" id="fileIn" accept="image/*" hidden>
+</section>
+
+<!-- ================= 對話翻譯 ================= -->
+<section class="view" id="viewTalk">
+  <div class="side them" id="themSide">
+    <div class="row">
+      <div class="seg" id="themLang">
+        <button data-l="ja" class="on">日本語</button>
+        <button data-l="en">English</button>
+      </div>
+      <span class="sp"></span>
+      <button class="iconbtn" id="btnFace" title="面對面：上半部轉向對方">⇅ 面對面</button>
+    </div>
+    <div class="bigline ph" id="themBig">こんにちは。話すときは下のボタンを押してください。</div>
+    <div class="interim" id="themInterim"></div>
+    <button class="mic them" id="micThem">🎤 <span id="micThemLabel">日本語で話す</span></button>
+  </div>
+
+  <div class="log" id="log">
+    <div class="empty" id="logEmpty">按下面的麥克風說中文，<br>對方按上面的麥克風說日文或英文。<br>打字也可以，會自動判斷是哪種語言。</div>
+  </div>
+
+  <div class="side me">
+    <div class="interim" id="meInterim"></div>
+    <div class="typebar">
+      <input id="typeIn" placeholder="打字（中／日／英自動判斷）" enterkeyhint="send" autocomplete="off">
+      <button id="btnSend">翻譯</button>
+      <button class="iconbtn on" id="btnSpeak" title="翻譯完自動唸出來">🔊</button>
+    </div>
+    <button class="mic" id="micMe">🎤 說中文</button>
+  </div>
+</section>
+
+<script>
+'use strict';
+/* ================= 共用 ================= */
+const $ = id => document.getElementById(id);
+const LANG = {
+  zh: { gt: 'zh-TW', sr: 'zh-TW', tts: 'zh-TW', name: '中文', tess: 'chi_tra' },
+  ja: { gt: 'ja',    sr: 'ja-JP', tts: 'ja-JP', name: '日文', tess: 'jpn' },
+  en: { gt: 'en',    sr: 'en-US', tts: 'en-US', name: '英文', tess: 'eng' },
+};
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('tr.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('tr.' + k, JSON.stringify(v)); } catch {} },
+};
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+// 判斷語言：有假名＝日文；漢字為主＝中文；英文字母為主＝英文
+function detect(t) {
+  if (/[぀-ヿㇰ-ㇿｦ-ﾟ]/.test(t)) return 'ja';
+  const cjk = (t.match(/[㐀-鿿豈-﫿]/g) || []).length;
+  const lat = (t.match(/[A-Za-z]/g) || []).length;
+  if (cjk && cjk * 3 >= lat) return 'zh';
+  if (lat) return 'en';
+  return cjk ? 'zh' : null;
+}
+function normLang(code) {
+  if (!code) return null;
+  code = String(code).toLowerCase();
+  if (code.startsWith('zh')) return 'zh';
+  if (code.startsWith('ja')) return 'ja';
+  if (code.startsWith('en')) return 'en';
+  return null;
+}
+
+/* ---------- 翻譯 ---------- */
+const trCache = new Map();
+async function gtx(text, from, to) {
+  const sl = from === 'auto' ? 'auto' : LANG[from].gt;
+  const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=' + sl + '&tl=' + LANG[to].gt + '&q=' + encodeURIComponent(text);
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('gtx ' + r.status);
+  const j = await r.json();
+  const out = (j[0] || []).map(s => s && s[0] || '').join('');
+  if (!out) throw new Error('gtx empty');
+  return { text: out, src: normLang(j[2]) };
+}
+async function mymemory(text, from, to) {
+  if (from === 'auto') from = detect(text) || 'en';
+  const url = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text.slice(0, 480)) + '&langpair=' + LANG[from].gt + '|' + LANG[to].gt;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('mymemory ' + r.status);
+  const j = await r.json();
+  const out = j && j.responseData && j.responseData.translatedText;
+  if (!out || j.responseStatus >= 400) throw new Error('mymemory fail');
+  return { text: out, src: from };
+}
+async function translate(text, from, to) {
+  text = text.trim();
+  if (!text) return { text: '', src: from };
+  if (from === to) return { text, src: from };
+  const key = from + '>' + to + ':' + text;
+  if (trCache.has(key)) return trCache.get(key);
+  let res;
+  try { res = await gtx(text, from, to); }
+  catch (e) { res = await mymemory(text, from, to); }
+  trCache.set(key, res);
+  if (trCache.size > 500) trCache.delete(trCache.keys().next().value);
+  return res;
+}
+
+/* ---------- 唸出來 ---------- */
+let autoSpeak = store.get('speak', true);
+function speak(text, lang) {
+  if (!('speechSynthesis' in window) || !text) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = LANG[lang].tts;
+  const v = speechSynthesis.getVoices().find(v => v.lang && v.lang.replace('_', '-').toLowerCase().startsWith(LANG[lang].tts.toLowerCase().slice(0, lang === 'zh' ? 5 : 2)));
+  if (v) u.voice = v;
+  u.rate = lang === 'en' ? 1 : 0.95;
+  speechSynthesis.speak(u);
+}
+if ('speechSynthesis' in window) speechSynthesis.getVoices();
+
+/* ---------- 分頁 ---------- */
+function showTab(which) {
+  $('tabCam').classList.toggle('on', which === 'cam');
+  $('tabTalk').classList.toggle('on', which === 'talk');
+  $('viewCam').classList.toggle('on', which === 'cam');
+  $('viewTalk').classList.toggle('on', which === 'talk');
+  store.set('tab', which);
+  if (which !== 'cam') Cam.pauseLoop(); else Cam.resumeLoop();
+}
+$('tabCam').onclick = () => showTab('cam');
+$('tabTalk').onclick = () => showTab('talk');
+
+/* ================= 鏡頭翻譯 ================= */
+const Cam = (() => {
+  const video = $('video'), still = $('still'), overlay = $('overlay'), stage = $('stage');
+  const status = (msg, warn) => { $('camStatus').textContent = msg || ''; $('camStatus').classList.toggle('warn', !!warn); };
+  let stream = null, facing = store.get('facing', 'environment');
+  let worker = null, workerLang = null, workerLoading = null;
+  let running = false, busy = false, frozen = false, mode = 'live'; // live | photo
+  let lastLines = [], showList = store.get('list', true);
+  let gen = 0; // 每次換語言或換畫面 +1，丟掉過期結果
+
+  $('camSrc').value = store.get('camSrc', 'ja');
+  $('camDst').value = store.get('camDst', 'zh');
+  $('camList').classList.toggle('on', showList);
+  $('camItems').classList.toggle('off', !showList);
+
+  function loadScript(src) {
+    return new Promise((ok, bad) => {
+      const s = document.createElement('script');
+      s.src = src; s.onload = ok; s.onerror = () => bad(new Error('load ' + src));
+      document.head.appendChild(s);
+    });
+  }
+  async function ensureWorker() {
+    const lang = LANG[$('camSrc').value].tess;
+    if (worker && workerLang === lang) return worker;
+    if (workerLoading) { await workerLoading; return ensureWorker(); }
+    workerLoading = (async () => {
+      if (!window.Tesseract) {
+        status('載入文字辨識程式…');
+        await loadScript((window.TESS_BASE ? window.TESS_BASE.lib : 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'));
+      }
+      if (worker) { await worker.terminate(); worker = null; }
+      status('下載' + LANG[$('camSrc').value].name + '辨識資料（第一次約 2–3 MB，之後會記住）…');
+      const opts = {
+        logger: m => { if (m.status && m.status.includes('loading') && m.progress) status('下載辨識資料… ' + Math.round(m.progress * 100) + '%'); },
+      };
+      if (window.TESS_BASE) Object.assign(opts, window.TESS_BASE.paths);
+      const w = await Tesseract.createWorker(lang, 1, opts);
+      await w.setParameters({ preserve_interword_spaces: '1' });
+      worker = w; workerLang = lang;
+      status('');
+    })();
+    try { await workerLoading; } finally { workerLoading = null; }
+    return worker;
+  }
+
+  async function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      status('這個網址不能用相機：請用 https 網址開啟（或改用「照片」）。', true);
+      return;
+    }
+    try {
+      stopCamera();
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      });
+      video.srcObject = stream;
+      await video.play().catch(() => {});
+      mode = 'live'; frozen = false;
+      still.style.display = 'none'; video.style.display = '';
+      $('startcam').style.display = 'none';
+      $('btnFreeze').disabled = false; setFreezeLabel();
+      clearOverlay();
+      running = true;
+      ensureWorker().then(() => loop()).catch(err => status('文字辨識程式載入失敗，請檢查網路：' + err.message, true));
+    } catch (err) {
+      status(err.name === 'NotAllowedError' ? '相機被拒絕了：請到瀏覽器設定允許這個網站使用相機。' : '開不了相機：' + err.message, true);
+    }
+  }
+  function stopCamera() {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null;
+  }
+
+  // 把畫面上看得到的那一塊抓下來（跟 object-fit: cover 對齊）
+  const grab = document.createElement('canvas');
+  function grabFrame() {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return null;
+    const W = stage.clientWidth, H = stage.clientHeight, a = W / H;
+    let cx = 0, cy = 0, cw = vw, ch = vh;
+    if (vw / vh > a) { cw = vh * a; cx = (vw - cw) / 2; } else { ch = vw / a; cy = (vh - ch) / 2; }
+    const k = Math.min(1, 1280 / Math.max(cw, ch));
+    grab.width = Math.round(cw * k); grab.height = Math.round(ch * k);
+    grab.getContext('2d').drawImage(video, cx, cy, cw, ch, 0, 0, grab.width, grab.height);
+    return grab;
+  }
+
+  function cleanLine(t, lang) {
+    t = t.replace(/\s+/g, ' ').trim();
+    if (lang !== 'en') {
+      // 中日文字之間的空格拿掉
+      t = t.replace(/([　-鿿豈-﫿＀-￯])\s+(?=[　-鿿豈-﫿＀-￯])/g, '$1');
+    }
+    return t;
+  }
+  function usable(t, lang) {
+    if (lang === 'en') return (t.match(/[A-Za-z]/g) || []).length >= 3;
+    if (lang === 'ja') return (t.match(/[぀-ヿ㐀-鿿]/g) || []).length >= 2;
+    return (t.match(/[㐀-鿿]/g) || []).length >= 2;
+  }
+  function extract(data, lang) {
+    let lines = data.lines;
+    if (!lines && data.blocks) lines = data.blocks.flatMap(b => b.paragraphs.flatMap(p => p.lines));
+    return (lines || [])
+      .map(l => ({ text: cleanLine(l.text || '', lang), conf: l.confidence, b: l.bbox }))
+      .filter(l => l.conf >= 50 && usable(l.text, lang) && (l.b.x1 - l.b.x0) > 8 && (l.b.y1 - l.b.y0) > 6);
+  }
+
+  // 兩種版面分析輪流用：3＝自動（招牌、整段文字），11＝零散文字（菜單、標籤）。結果合併。
+  function overlap(p, q) {
+    const ix = Math.max(0, Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0)), iy = Math.max(0, Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0));
+    const m = Math.min((p.x1 - p.x0) * (p.y1 - p.y0), (q.x1 - q.x0) * (q.y1 - q.y0));
+    return m ? ix * iy / m : 0;
+  }
+  function merge(a, b) {
+    const out = [...a];
+    for (const l of b) if (!out.some(o => overlap(o.b, l.b) > 0.3)) out.push(l);
+    return out.sort((p, q) => p.b.y0 - q.b.y0 || p.b.x0 - q.b.x0);
+  }
+  let lastBy = {}, flip = false;
+  // view：辨識用的圖在畫面上佔的位置（0～1），照片模式會留黑邊
+  const FULL = { ox: 0, oy: 0, ow: 1, oh: 1 };
+  let lastView = FULL;
+  async function recognizeOnce(canvas, psms, view = FULL) {
+    const myGen = gen;
+    const src = $('camSrc').value, dst = $('camDst').value;
+    const w = await ensureWorker();
+    const live = !psms;
+    if (live) { flip = !flip; psms = [flip ? '3' : '11']; }
+    $('scanbar').classList.add('on');
+    let lines = [];
+    try {
+      for (const psm of psms) {
+        await w.setParameters({ tessedit_pageseg_mode: psm });
+        const { data } = await w.recognize(canvas);
+        if (myGen !== gen) return;
+        const got = extract(data, src);
+        lines = merge(lines, got);
+        lastBy[psm] = { lines: got, w: canvas.width, h: canvas.height, gen: myGen };
+      }
+    } finally { $('scanbar').classList.remove('on'); }
+    if (myGen !== gen) return;
+    if (live) {
+      const other = lastBy[psms[0] === '3' ? '11' : '3'];
+      if (other && other.gen === myGen && other.w === canvas.width && other.h === canvas.height) lines = merge(lines, other.lines);
+    }
+    // 一次送出所有新的句子（用換行分開），失敗再一句一句翻
+    const need = lines.filter(l => !trCache.has(src + '>' + dst + ':' + l.text)).map(l => l.text);
+    if (need.length && src !== dst) {
+      try {
+        const res = await translate(need.join('\n'), src, dst);
+        const parts = res.text.split('\n').map(s => s.trim());
+        if (parts.length === need.length) need.forEach((t, i) => trCache.set(src + '>' + dst + ':' + t, { text: parts[i], src }));
+        else await Promise.all(need.map(t => translate(t, src, dst)));
+      } catch (e) {
+        status('翻譯服務連不上，請檢查網路。', true);
+        return;
+      }
+    }
+    if (myGen !== gen) return;
+    for (const l of lines) l.tr = src === dst ? l.text : (trCache.get(src + '>' + dst + ':' + l.text) || {}).text || '';
+    lastLines = lines;
+    lastView = Object.assign({ cw: canvas.width, ch: canvas.height }, view);
+    draw(lines, lastView, dst);
+    if (!frozen && mode === 'live') status(lines.length ? '' : '對準文字，靠近一點、拿穩一點。');
+  }
+
+  function clearOverlay() { overlay.innerHTML = ''; $('camItems').innerHTML = '<div class="hint">翻譯結果會列在這裡，點 🔊 唸出來。</div>'; lastBy = {}; }
+  function draw(lines, v, dst) {
+    const W = stage.clientWidth, H = stage.clientHeight;
+    const sx = W * v.ow / v.cw, sy = H * v.oh / v.ch, ox = W * v.ox, oy = H * v.oy;
+    // 位置用百分比，畫面大小變了也不會跑掉
+    const px = v => (v / W * 100) + '%', py = v => (v / H * 100) + '%';
+    const frag = document.createDocumentFragment();
+    const placed = [];
+    lines.forEach(l => {
+      const x = ox + l.b.x0 * sx, y = oy + l.b.y0 * sy, w = (l.b.x1 - l.b.x0) * sx, h = (l.b.y1 - l.b.y0) * sy;
+      const box = document.createElement('div');
+      box.className = 'ol-box';
+      box.style.cssText = `left:${px(x - 2)};top:${py(y - 2)};width:${px(w + 4)};height:${py(h + 4)}`;
+      frag.appendChild(box);
+      if (!l.tr) return;
+      const lab = document.createElement('div');
+      lab.className = 'ol-tr';
+      const fs = Math.max(13, Math.min(22, h * 0.7));
+      lab.style.fontSize = fs + 'px';
+      lab.textContent = l.tr;
+      // 放在原文下方；太靠下就放上方；跟之前的標籤重疊就往下推
+      let top = y + h + 4;
+      const estH = fs * 1.4;
+      if (top + estH > H) top = Math.max(0, y - estH - 4);
+      for (const p of placed) if (Math.abs(p.top - top) < estH && Math.abs(p.left - x) < Math.max(w, 80)) top = p.top + estH + 2;
+      placed.push({ top, left: x });
+      lab.style.left = px(Math.max(4, Math.min(x, W - 60)));
+      lab.style.top = py(top);
+      lab.onclick = () => speak(l.tr, dst);
+      frag.appendChild(lab);
+    });
+    overlay.replaceChildren(frag);
+
+    const list = $('camItems');
+    list.innerHTML = lines.map((l, i) => l.tr ?
+      `<div class="item"><div class="o">${esc(l.text)}</div><div class="t">${esc(l.tr)}</div><button data-i="${i}" aria-label="唸出來">🔊</button></div>` : '').join('')
+      || '<div class="hint">還沒看到文字。</div>';
+    list.querySelectorAll('button').forEach(b => b.onclick = () => speak(lines[+b.dataset.i].tr, dst));
+  }
+
+  async function loop() {
+    if (!running || busy || frozen || mode !== 'live') return;
+    if (!$('viewCam').classList.contains('on') || document.hidden) return;
+    busy = true;
+    const t0 = performance.now();
+    try {
+      const c = grabFrame();
+      if (c) await recognizeOnce(c);
+    } catch (e) { status('辨識出錯：' + e.message, true); }
+    busy = false;
+    const wait = Math.max(300, 900 - (performance.now() - t0));
+    setTimeout(loop, wait);
+  }
+
+  function setFreezeLabel() { $('btnFreeze').textContent = frozen || mode === 'photo' ? '▶ 繼續' : '⏸ 定格'; }
+  async function freeze() {
+    if (mode === 'photo') { // 從照片回到相機
+      if (stream) { mode = 'live'; frozen = false; still.style.display = 'none'; video.style.display = ''; gen++; clearOverlay(); setFreezeLabel(); video.play(); loop(); }
+      else startCamera();
+      return;
+    }
+    frozen = !frozen;
+    setFreezeLabel();
+    if (frozen) {
+      video.pause();
+      status('已定格：點翻譯可以唸出來。');
+      // 定格時用高一點的解析度再辨識一次，比較準
+      const c = grabFrame();
+      if (c) { gen++; busy = true; try { await recognizeOnce(c, ['3', '11']); } catch {} busy = false; status('已定格：點翻譯可以唸出來。'); }
+    } else {
+      video.play(); status(''); loop();
+    }
+  }
+
+  const photoSrc = document.createElement('canvas');
+  let photoView = FULL;
+  async function openPhoto(file) {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = async () => {
+      URL.revokeObjectURL(url);
+      mode = 'photo'; frozen = true; gen++;
+      $('startcam').style.display = 'none';
+      video.pause();
+      const W = stage.clientWidth, H = stage.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
+      still.width = Math.round(W * dpr); still.height = Math.round(H * dpr);
+      const g = still.getContext('2d');
+      g.fillStyle = '#000'; g.fillRect(0, 0, still.width, still.height);
+      const k = Math.min(still.width / img.width, still.height / img.height);
+      const dw = img.width * k, dh = img.height * k;
+      g.drawImage(img, (still.width - dw) / 2, (still.height - dh) / 2, dw, dh);
+      // 辨識用原圖（最長邊 2000），比畫面上的小圖準
+      const kk = Math.min(1, 2000 / Math.max(img.width, img.height));
+      photoSrc.width = Math.round(img.width * kk); photoSrc.height = Math.round(img.height * kk);
+      photoSrc.getContext('2d').drawImage(img, 0, 0, photoSrc.width, photoSrc.height);
+      photoView = { ox: (still.width - dw) / 2 / still.width, oy: (still.height - dh) / 2 / still.height, ow: dw / still.width, oh: dh / still.height };
+      still.style.display = 'block'; video.style.display = 'none';
+      $('btnFreeze').disabled = false; setFreezeLabel();
+      clearOverlay();
+      status('辨識照片中…');
+      try { await recognizeOnce(photoSrc, ['3', '11'], photoView); status(lastLines.length ? '點翻譯可以唸出來。' : '這張照片找不到' + LANG[$('camSrc').value].name + '，試試換「看到」的語言。'); }
+      catch (e) { status('辨識失敗：' + e.message, true); }
+    };
+    img.onerror = () => status('這張圖打不開。', true);
+    img.src = url;
+  }
+
+  function langChanged() {
+    store.set('camSrc', $('camSrc').value); store.set('camDst', $('camDst').value);
+    gen++; clearOverlay();
+    if (mode === 'photo') { ensureWorker().then(() => recognizeOnce(photoSrc, ['3', '11'], photoView)).catch(e => status(e.message, true)); }
+    else if (frozen) { const c = grabFrame(); if (c) ensureWorker().then(() => recognizeOnce(c, ['3', '11'])); }
+    else if (running) ensureWorker().then(() => loop()).catch(e => status(e.message, true));
+  }
+
+  $('btnStartCam').onclick = startCamera;
+  $('btnFreeze').onclick = freeze;
+  $('btnPhoto').onclick = $('btnPhoto1').onclick = () => $('fileIn').click();
+  $('fileIn').onchange = e => { openPhoto(e.target.files[0]); e.target.value = ''; };
+  $('btnFlip').onclick = () => { facing = facing === 'environment' ? 'user' : 'environment'; store.set('facing', facing); if (stream || mode === 'live') startCamera(); };
+  $('camSrc').onchange = $('camDst').onchange = langChanged;
+  $('camList').onclick = () => { showList = !showList; store.set('list', showList); $('camList').classList.toggle('on', showList); $('camItems').classList.toggle('off', !showList); };
+  window.addEventListener('resize', () => { if (mode === 'live') { gen++; overlay.innerHTML = ''; } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loop(); });
+
+  return {
+    pauseLoop() { /* loop 自己會檢查分頁 */ },
+    resumeLoop() { if (running) loop(); },
+    _test: { recognizeOnce, openPhoto, get lines() { return lastLines; } },
+  };
+})();
+
+/* ================= 對話翻譯 ================= */
+const Talk = (() => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let themLang = store.get('themLang', 'ja');
+  let rec = null, recWho = null;
+  const log = $('log');
+
+  const MIC_LABEL = { ja: '日本語で話す', en: 'Tap to speak English' };
+  const THEM_HINT = { ja: 'こんにちは。話すときは下のボタンを押してください。', en: 'Hi! Tap the button below to speak.' };
+  function setThemLang(l) {
+    themLang = l; store.set('themLang', l);
+    document.querySelectorAll('#themLang button').forEach(b => b.classList.toggle('on', b.dataset.l === l));
+    $('micThemLabel').textContent = MIC_LABEL[l];
+    if ($('themBig').classList.contains('ph')) $('themBig').textContent = THEM_HINT[l];
+  }
+  document.querySelectorAll('#themLang button').forEach(b => b.onclick = () => setThemLang(b.dataset.l));
+  setThemLang(themLang);
+
+  $('btnFace').onclick = () => {
+    const on = !$('themSide').classList.contains('flip');
+    $('themSide').classList.toggle('flip', on); $('btnFace').classList.toggle('on', on); store.set('face', on);
+  };
+  if (store.get('face', false)) $('btnFace').click();
+
+  $('btnSpeak').classList.toggle('on', autoSpeak);
+  $('btnSpeak').onclick = () => { autoSpeak = !autoSpeak; store.set('speak', autoSpeak); $('btnSpeak').classList.toggle('on', autoSpeak); if (!autoSpeak) speechSynthesis.cancel(); };
+
+  function addBubble(who, orig, tr, src, dst) {
+    $('logEmpty') && $('logEmpty').remove();
+    const d = document.createElement('div');
+    d.className = 'bub ' + who;
+    d.innerHTML = `<div class="o"></div><div class="t"></div><div class="meta"><span>${esc(LANG[src].name)} → ${esc(LANG[dst].name)}</span><button aria-label="唸出來">🔊</button></div>`;
+    d.querySelector('.o').textContent = orig;
+    d.querySelector('.t').textContent = tr;
+    d.querySelector('button').onclick = () => speak(tr, dst);
+    log.appendChild(d);
+    log.scrollTop = log.scrollHeight;
+    return d;
+  }
+
+  // 收到一句話：src 已知（語音）或 'auto'（打字）
+  async function handle(text, src, who) {
+    text = text.trim();
+    if (!text) return;
+    const typed = src === 'auto';
+    if (typed) src = detect(text) || 'zh';
+    const route = s => (s === 'zh' ? ['me', themLang] : ['them', 'zh']);
+    let [w, dst] = typed ? route(src) : [who, who === 'me' ? themLang : 'zh'];
+    who = w;
+    let res;
+    try {
+      res = await translate(text, typed ? 'auto' : src, dst);
+      // 打字時以 Google 判斷的語言為準（例如只有漢字的日文「東京駅」）
+      if (typed && res.src && LANG[res.src] && res.src !== src) {
+        src = res.src; [who, dst] = route(src);
+        res = await translate(text, src, dst);
+      }
+    } catch { addBubble(who, text, '（翻譯服務連不上，請檢查網路）', src, dst); return; }
+    if (who === 'them' && (src === 'ja' || src === 'en') && src !== themLang) setThemLang(src);
+    addBubble(who, text, res.text, src, dst);
+    if (who === 'me') { $('themBig').classList.remove('ph'); $('themBig').textContent = res.text; }
+    else { $('themBig').classList.remove('ph'); $('themBig').textContent = text; }
+    if (autoSpeak) speak(res.text, dst);
+  }
+
+  function stopRec() { if (rec) { try { rec.stop(); } catch {} } }
+  function listen(who) {
+    if (!SR) return;
+    if (rec) { const was = recWho; stopRec(); if (was === who) return; }
+    speechSynthesis && speechSynthesis.cancel();
+    const lang = who === 'me' ? 'zh' : themLang;
+    const r = new SR();
+    r.lang = LANG[lang].sr; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
+    const btn = who === 'me' ? $('micMe') : $('micThem');
+    const interim = who === 'me' ? $('meInterim') : $('themInterim');
+    let finalText = '';
+    r.onresult = e => {
+      let tmp = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) finalText += e.results[i][0].transcript; else tmp += e.results[i][0].transcript;
+      }
+      interim.textContent = (finalText + tmp) || '';
+    };
+    r.onerror = e => {
+      interim.textContent = e.error === 'not-allowed' ? '麥克風被拒絕了，請到瀏覽器設定允許。' : e.error === 'no-speech' ? '沒聽到聲音，再按一次試試。' : '語音辨識出錯：' + e.error;
+    };
+    r.onend = () => {
+      btn.classList.remove('rec'); rec = null; recWho = null;
+      if (finalText) { interim.textContent = ''; handle(finalText, lang, who); }
+    };
+    rec = r; recWho = who;
+    btn.classList.add('rec');
+    interim.textContent = who === 'me' ? '聽你說…（說完會自動停）' : (themLang === 'ja' ? '聞いています…' : 'Listening…');
+    try { r.start(); } catch (e) { btn.classList.remove('rec'); rec = null; interim.textContent = '開不了麥克風：' + e.message; }
+  }
+
+  if (SR) {
+    $('micMe').onclick = () => listen('me');
+    $('micThem').onclick = () => listen('them');
+  } else {
+    $('micMe').disabled = $('micThem').disabled = true;
+    $('meInterim').textContent = '這個瀏覽器不支援語音辨識，請用 Chrome 或 Safari；打字還是可以用。';
+  }
+
+  const send = () => { const t = $('typeIn').value; $('typeIn').value = ''; handle(t, 'auto'); };
+  $('btnSend').onclick = send;
+  $('typeIn').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) send(); });
+
+  return { handle, _test: { setThemLang } };
+})();
+
+showTab(store.get('tab', 'cam'));
+</script>
+</body>
+</html>
